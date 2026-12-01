@@ -1,0 +1,624 @@
+
+-- Raycity Ghost Mode
+-- UI: Cyber Blue v2 / Modern / Single Load + Minimize + Drag
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local LP = Players.LocalPlayer
+
+if _G.RaycityGhostCleanup then
+    pcall(_G.RaycityGhostCleanup)
+end
+
+-- ===== Ghost system =====
+local enabled = true
+local connections = {}
+local oldCollision = {}
+
+local env
+pcall(function()
+    env = getrenv and getrenv()
+end)
+
+local sharedData = env and env.shared
+local hooks = sharedData and sharedData.RCDrivePairHooks
+local originalTraffic = hooks and hooks.traffic
+local originalMov = hooks and hooks.mov
+
+local function setGhost(state)
+    enabled = state
+
+    pcall(function()
+        LP:SetAttribute("RaycityGM", true)
+        LP:SetAttribute("GmCheatOn", true)
+        LP:SetAttribute("GmCheatGhost", state)
+    end)
+
+    if hooks then
+        if state then
+            hooks.traffic = function() return nil end
+            hooks.mov = function() return nil end
+        else
+            hooks.traffic = originalTraffic
+            hooks.mov = originalMov
+        end
+    end
+
+    local traffic = Workspace:FindFirstChild("RBRCTrafficCars")
+    if traffic then
+        for _, part in ipairs(traffic:GetDescendants()) do
+            if part:IsA("BasePart") then
+                if state then
+                    if oldCollision[part] == nil then
+                        oldCollision[part] = part.CanCollide
+                    end
+                    part.CanCollide = false
+                elseif oldCollision[part] ~= nil then
+                    part.CanCollide = oldCollision[part]
+                    oldCollision[part] = nil
+                end
+            end
+        end
+    end
+end
+
+-- ===== Theme =====
+local C = {
+    bg       = Color3.fromRGB(6, 11, 21),
+    panel    = Color3.fromRGB(11, 19, 33),
+    panelHi  = Color3.fromRGB(16, 28, 48),
+    line     = Color3.fromRGB(38, 96, 176),
+    accent   = Color3.fromRGB(42, 148, 255),
+    accentHi = Color3.fromRGB(96, 226, 255),
+    text     = Color3.fromRGB(208, 228, 255),
+    dim      = Color3.fromRGB(112, 142, 182),
+    danger   = Color3.fromRGB(255, 84, 108),
+    ok       = Color3.fromRGB(52, 232, 148),
+}
+
+-- ===== Helpers =====
+local function corner(object, radius)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, radius)
+    c.Parent = object
+    return c
+end
+
+local function stroke(object, color, thickness, transparency)
+    local s = Instance.new("UIStroke")
+    s.Color = color
+    s.Thickness = thickness or 1
+    s.Transparency = transparency or 0
+    s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+    s.Parent = object
+    return s
+end
+
+local function gradient(object, c1, c2, rotation)
+    local g = Instance.new("UIGradient")
+    g.Color = ColorSequence.new(c1, c2)
+    g.Rotation = rotation or 90
+    g.Parent = object
+    return g
+end
+
+local function drag(object, target)
+    local dragging = false
+    local startPos
+    local startInput
+    local dragInput
+    local moved = 0
+
+    object.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            moved = 0
+            startInput = input.Position
+            startPos = target.Position
+
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                end
+            end)
+        end
+    end)
+
+    object.InputChanged:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragInput = input
+        end
+    end)
+
+    table.insert(connections, UIS.InputChanged:Connect(function(input)
+        if dragging and input == dragInput then
+            local delta = input.Position - startInput
+            moved = math.max(moved, math.abs(delta.X) + math.abs(delta.Y))
+
+            target.Position = UDim2.new(
+                startPos.X.Scale,
+                startPos.X.Offset + delta.X,
+                startPos.Y.Scale,
+                startPos.Y.Offset + delta.Y
+            )
+        end
+    end))
+
+    return function()
+        local m = moved
+        moved = 0
+        return m
+    end
+end
+
+-- ===== Build UI =====
+local function buildUI()
+    local guiParent
+    pcall(function()
+        guiParent = gethui and gethui()
+    end)
+    guiParent = guiParent or game:GetService("CoreGui")
+
+    local oldUI = guiParent:FindFirstChild("RaycityGhostUI")
+    if oldUI then oldUI:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "RaycityGhostUI"
+    gui.ResetOnSpawn = false
+    gui.IgnoreGuiInset = true
+    gui.DisplayOrder = 999
+
+    local parented = pcall(function()
+        gui.Parent = guiParent
+    end)
+    if not parented or not gui.Parent then
+        gui.Parent = LP:WaitForChild("PlayerGui")
+    end
+
+    -- ===== Floating pill =====
+    local floating = Instance.new("TextButton")
+    floating.Parent = gui
+    floating.Size = UDim2.fromOffset(98, 32)
+    floating.Position = UDim2.new(0.03, 0, 0.16, 0)
+    floating.BackgroundColor3 = C.panel
+    floating.Text = ""
+    floating.AutoButtonColor = false
+    floating.Active = true
+    corner(floating, 16)
+    local floatingStroke = stroke(floating, C.ok, 1.2, 0.15)
+    gradient(floating, C.panelHi, C.bg, 90)
+    local floatingDragCheck = drag(floating, floating)
+
+    local floatingDot = Instance.new("Frame")
+    floatingDot.Parent = floating
+    floatingDot.Size = UDim2.fromOffset(8, 8)
+    floatingDot.Position = UDim2.new(0, 14, 0.5, -4)
+    floatingDot.BackgroundColor3 = C.ok
+    floatingDot.BorderSizePixel = 0
+    corner(floatingDot, 99)
+
+    local floatingText = Instance.new("TextLabel")
+    floatingText.Parent = floating
+    floatingText.BackgroundTransparency = 1
+    floatingText.Position = UDim2.fromOffset(26, 0)
+    floatingText.Size = UDim2.new(0, 40, 1, 0)
+    floatingText.Font = Enum.Font.GothamBold
+    floatingText.TextSize = 11
+    floatingText.TextColor3 = C.ok
+    floatingText.TextXAlignment = Enum.TextXAlignment.Left
+    floatingText.Text = "ON"
+
+    local floatingDivider = Instance.new("Frame")
+    floatingDivider.Parent = floating
+    floatingDivider.Size = UDim2.new(0, 1, 0, 14)
+    floatingDivider.Position = UDim2.new(0, 66, 0.5, -7)
+    floatingDivider.BackgroundColor3 = C.line
+    floatingDivider.BackgroundTransparency = 0.45
+    floatingDivider.BorderSizePixel = 0
+
+    local expandBtn = Instance.new("TextButton")
+    expandBtn.Parent = floating
+    expandBtn.Size = UDim2.new(0, 28, 1, 0)
+    expandBtn.Position = UDim2.new(1, -29, 0, 0)
+    expandBtn.BackgroundTransparency = 1
+    expandBtn.Text = ">"
+    expandBtn.Font = Enum.Font.Code
+    expandBtn.TextSize = 13
+    expandBtn.TextColor3 = C.dim
+    expandBtn.AutoButtonColor = false
+
+    TweenService:Create(
+        floatingDot,
+        TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+        { BackgroundTransparency = 0.6 }
+    ):Play()
+
+    floating.MouseEnter:Connect(function()
+        TweenService:Create(floatingStroke, TweenInfo.new(0.18), { Transparency = 0 }):Play()
+    end)
+    floating.MouseLeave:Connect(function()
+        TweenService:Create(floatingStroke, TweenInfo.new(0.18), { Transparency = 0.15 }):Play()
+    end)
+
+    -- ===== Halo =====
+    local halo = Instance.new("Frame")
+    halo.Parent = gui
+    halo.Size = UDim2.fromOffset(356, 232)
+    halo.Position = UDim2.new(0.5, -178, 0.5, -116)
+    halo.BackgroundColor3 = C.accent
+    halo.BackgroundTransparency = 0.94
+    halo.BorderSizePixel = 0
+    halo.ZIndex = 1
+    corner(halo, 26)
+
+    -- ===== Main frame =====
+    local frame = Instance.new("Frame")
+    frame.Parent = gui
+    frame.Size = UDim2.fromOffset(340, 216)
+    frame.Position = UDim2.new(0.5, -170, 0.5, -108)
+    frame.BackgroundColor3 = C.panel
+    frame.BorderSizePixel = 0
+    frame.Active = true
+    frame.ZIndex = 2
+    corner(frame, 18)
+    stroke(frame, C.accent, 1.4, 0.45)
+    gradient(frame, C.panelHi, C.bg, 90)
+
+    -- top accent bar
+    local accentBar = Instance.new("Frame")
+    accentBar.Parent = frame
+    accentBar.Size = UDim2.new(1, -72, 0, 2)
+    accentBar.Position = UDim2.fromOffset(36, 0)
+    accentBar.BackgroundColor3 = C.accentHi
+    accentBar.BackgroundTransparency = 0.15
+    accentBar.BorderSizePixel = 0
+    accentBar.ZIndex = 4
+    corner(accentBar, 99)
+    gradient(accentBar, C.accentHi, C.accent, 0)
+
+    -- ===== Header =====
+    local header = Instance.new("Frame")
+    header.Parent = frame
+    header.Size = UDim2.new(1, 0, 0, 56)
+    header.BackgroundTransparency = 1
+    header.Active = true
+    header.ZIndex = 3
+
+    local logo = Instance.new("Frame")
+    logo.Parent = header
+    logo.Size = UDim2.fromOffset(24, 24)
+    logo.Position = UDim2.fromOffset(16, 16)
+    logo.BackgroundColor3 = C.accent
+    logo.BorderSizePixel = 0
+    logo.ZIndex = 4
+    corner(logo, 8)
+    gradient(logo, C.accentHi, C.accent, 45)
+
+    local logoText = Instance.new("TextLabel")
+    logoText.Parent = logo
+    logoText.BackgroundTransparency = 1
+    logoText.Size = UDim2.fromScale(1, 1)
+    logoText.Text = "RC"
+    logoText.TextColor3 = Color3.fromRGB(4, 12, 24)
+    logoText.Font = Enum.Font.GothamBold
+    logoText.TextSize = 9
+    logoText.ZIndex = 5
+
+    local kicker = Instance.new("TextLabel")
+    kicker.Parent = header
+    kicker.BackgroundTransparency = 1
+    kicker.Position = UDim2.fromOffset(50, 12)
+    kicker.Size = UDim2.new(1, -170, 0, 10)
+    kicker.Font = Enum.Font.GothamBold
+    kicker.TextSize = 8
+    kicker.TextColor3 = C.dim
+    kicker.TextXAlignment = Enum.TextXAlignment.Left
+    kicker.Text = "RAY CITY // CLIENT"
+    kicker.ZIndex = 4
+
+    local title = Instance.new("TextLabel")
+    title.Parent = header
+    title.BackgroundTransparency = 1
+    title.Position = UDim2.fromOffset(50, 22)
+    title.Size = UDim2.new(1, -170, 0, 18)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 15
+    title.TextColor3 = C.text
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Text = "Ghost Mode"
+    title.ZIndex = 4
+
+    local minimize = Instance.new("TextButton")
+    minimize.Parent = header
+    minimize.Position = UDim2.new(1, -58, 0, 16)
+    minimize.Size = UDim2.fromOffset(24, 24)
+    minimize.Text = "-"
+    minimize.TextColor3 = C.dim
+    minimize.BackgroundColor3 = C.panel
+    minimize.AutoButtonColor = false
+    minimize.Font = Enum.Font.Code
+    minimize.TextSize = 14
+    minimize.ZIndex = 5
+    corner(minimize, 8)
+    local minStroke = stroke(minimize, C.line, 1, 0.5)
+
+    local close = Instance.new("TextButton")
+    close.Parent = header
+    close.Position = UDim2.new(1, -30, 0, 16)
+    close.Size = UDim2.fromOffset(24, 24)
+    close.Text = "X"
+    close.TextColor3 = C.danger
+    close.BackgroundColor3 = C.panel
+    close.AutoButtonColor = false
+    close.Font = Enum.Font.Code
+    close.TextSize = 12
+    close.ZIndex = 5
+    corner(close, 8)
+    local closeStroke = stroke(close, C.danger, 1, 0.55)
+
+    minimize.MouseEnter:Connect(function()
+        TweenService:Create(minStroke, TweenInfo.new(0.15), { Transparency = 0, Color = C.accentHi }):Play()
+    end)
+    minimize.MouseLeave:Connect(function()
+        TweenService:Create(minStroke, TweenInfo.new(0.15), { Transparency = 0.5, Color = C.line }):Play()
+    end)
+    close.MouseEnter:Connect(function()
+        TweenService:Create(closeStroke, TweenInfo.new(0.15), { Transparency = 0 }):Play()
+    end)
+    close.MouseLeave:Connect(function()
+        TweenService:Create(closeStroke, TweenInfo.new(0.15), { Transparency = 0.55 }):Play()
+    end)
+
+    drag(header, frame)
+
+    -- header divider
+    local headerLine = Instance.new("Frame")
+    headerLine.Parent = frame
+    headerLine.Size = UDim2.new(1, -32, 0, 1)
+    headerLine.Position = UDim2.fromOffset(16, 56)
+    headerLine.BackgroundColor3 = C.line
+    headerLine.BackgroundTransparency = 0.7
+    headerLine.BorderSizePixel = 0
+    headerLine.ZIndex = 3
+
+    -- ===== Status card =====
+    local statusCard = Instance.new("Frame")
+    statusCard.Parent = frame
+    statusCard.Position = UDim2.fromOffset(16, 68)
+    statusCard.Size = UDim2.new(1, -32, 0, 44)
+    statusCard.BackgroundColor3 = C.panelHi
+    statusCard.BackgroundTransparency = 0.4
+    statusCard.BorderSizePixel = 0
+    statusCard.ZIndex = 3
+    corner(statusCard, 12)
+    stroke(statusCard, C.line, 1, 0.72)
+
+    local statusDot = Instance.new("Frame")
+    statusDot.Parent = statusCard
+    statusDot.Size = UDim2.fromOffset(8, 8)
+    statusDot.Position = UDim2.fromOffset(14, 18)
+    statusDot.BackgroundColor3 = C.ok
+    statusDot.BorderSizePixel = 0
+    statusDot.ZIndex = 4
+    corner(statusDot, 99)
+
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Parent = statusCard
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Position = UDim2.fromOffset(30, 7)
+    statusLabel.Size = UDim2.new(1, -44, 0, 10)
+    statusLabel.Font = Enum.Font.Code
+    statusLabel.TextSize = 8
+    statusLabel.TextColor3 = C.dim
+    statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statusLabel.Text = "สถานะระบบ"
+    statusLabel.ZIndex = 4
+
+    local statusValue = Instance.new("TextLabel")
+    statusValue.Parent = statusCard
+    statusValue.BackgroundTransparency = 1
+    statusValue.Position = UDim2.fromOffset(30, 19)
+    statusValue.Size = UDim2.new(1, -44, 0, 16)
+    statusValue.Font = Enum.Font.GothamBold
+    statusValue.TextSize = 12
+    statusValue.TextColor3 = C.ok
+    statusValue.TextXAlignment = Enum.TextXAlignment.Left
+    statusValue.Text = "ทำงานอยู่"
+    statusValue.ZIndex = 4
+
+    TweenService:Create(
+        statusDot,
+        TweenInfo.new(0.9, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+        { BackgroundTransparency = 0.6 }
+    ):Play()
+
+    -- ===== Toggle card =====
+    local toggle = Instance.new("TextButton")
+    toggle.Parent = frame
+    toggle.Position = UDim2.fromOffset(16, 120)
+    toggle.Size = UDim2.new(1, -32, 0, 56)
+    toggle.BackgroundColor3 = C.panelHi
+    toggle.BackgroundTransparency = 0.15
+    toggle.Text = ""
+    toggle.AutoButtonColor = false
+    toggle.ZIndex = 3
+    corner(toggle, 14)
+    local toggleStroke = stroke(toggle, C.accentHi, 1.2, 0.3)
+
+    local toggleTitle = Instance.new("TextLabel")
+    toggleTitle.Parent = toggle
+    toggleTitle.BackgroundTransparency = 1
+    toggleTitle.Position = UDim2.fromOffset(16, 11)
+    toggleTitle.Size = UDim2.new(1, -90, 0, 16)
+    toggleTitle.Font = Enum.Font.GothamBold
+    toggleTitle.TextSize = 13
+    toggleTitle.TextColor3 = C.text
+    toggleTitle.TextXAlignment = Enum.TextXAlignment.Left
+    toggleTitle.Text = "Ghost Mode"
+    toggleTitle.ZIndex = 4
+
+    local toggleSub = Instance.new("TextLabel")
+    toggleSub.Parent = toggle
+    toggleSub.BackgroundTransparency = 1
+    toggleSub.Position = UDim2.fromOffset(16, 29)
+    toggleSub.Size = UDim2.new(1, -90, 0, 14)
+    toggleSub.Font = Enum.Font.Code
+    toggleSub.TextSize = 10
+    toggleSub.TextColor3 = C.dim
+    toggleSub.TextXAlignment = Enum.TextXAlignment.Left
+    toggleSub.Text = "ทะลุรถ / ปิดการชน"
+    toggleSub.ZIndex = 4
+
+    local track = Instance.new("Frame")
+    track.Parent = toggle
+    track.Position = UDim2.new(1, -60, 0, 16)
+    track.Size = UDim2.fromOffset(44, 24)
+    track.BackgroundColor3 = C.accent
+    track.BorderSizePixel = 0
+    track.ZIndex = 4
+    corner(track, 12)
+
+    local knob = Instance.new("Frame")
+    knob.Parent = track
+    knob.Position = UDim2.fromOffset(23, 3)
+    knob.Size = UDim2.fromOffset(18, 18)
+    knob.BackgroundColor3 = Color3.fromRGB(240, 248, 255)
+    knob.BorderSizePixel = 0
+    knob.ZIndex = 5
+    corner(knob, 99)
+
+    toggle.MouseEnter:Connect(function()
+        TweenService:Create(toggleStroke, TweenInfo.new(0.15), { Transparency = 0.05 }):Play()
+    end)
+    toggle.MouseLeave:Connect(function()
+        TweenService:Create(toggleStroke, TweenInfo.new(0.15), { Transparency = 0.3 }):Play()
+    end)
+
+    -- ===== Footer =====
+    local footer = Instance.new("TextLabel")
+    footer.Parent = frame
+    footer.BackgroundTransparency = 1
+    footer.Position = UDim2.fromOffset(18, 186)
+    footer.Size = UDim2.new(1, -36, 0, 12)
+    footer.Font = Enum.Font.Code
+    footer.TextSize = 9
+    footer.TextColor3 = C.dim
+    footer.TextTransparency = 0.3
+    footer.TextXAlignment = Enum.TextXAlignment.Left
+    footer.Text = "SYSTEM LINK // RCDRIVEPAIRHOOKS"
+    footer.ZIndex = 3
+
+    -- ===== State =====
+    local function updateUI()
+        if enabled then
+            TweenService:Create(toggle, TweenInfo.new(0.2), { BackgroundTransparency = 0 }):Play()
+            TweenService:Create(toggleStroke, TweenInfo.new(0.2), { Color = C.accentHi, Transparency = 0.15 }):Play()
+            TweenService:Create(track, TweenInfo.new(0.2), { BackgroundColor3 = C.accent }):Play()
+            TweenService:Create(
+                knob,
+                TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { Position = UDim2.fromOffset(23, 3) }
+            ):Play()
+
+            toggleSub.Text = "กำลังทำงาน — ทะลุรถทุกคัน"
+            toggleSub.TextColor3 = C.ok
+
+            statusDot.BackgroundColor3 = C.ok
+            statusValue.Text = "ทำงานอยู่"
+            statusValue.TextColor3 = C.ok
+
+            floatingDot.BackgroundColor3 = C.ok
+            floatingText.Text = "ON"
+            floatingText.TextColor3 = C.ok
+            floatingStroke.Color = C.ok
+        else
+            TweenService:Create(toggle, TweenInfo.new(0.2), { BackgroundTransparency = 0.35 }):Play()
+            TweenService:Create(toggleStroke, TweenInfo.new(0.2), { Color = C.line, Transparency = 0.5 }):Play()
+            TweenService:Create(track, TweenInfo.new(0.2), { BackgroundColor3 = C.line }):Play()
+            TweenService:Create(
+                knob,
+                TweenInfo.new(0.22, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+                { Position = UDim2.fromOffset(3, 3) }
+            ):Play()
+
+            toggleSub.Text = "ปิดอยู่ — กลับไปชนรถปกติ"
+            toggleSub.TextColor3 = C.dim
+
+            statusDot.BackgroundColor3 = C.danger
+            statusValue.Text = "ปิดอยู่"
+            statusValue.TextColor3 = C.danger
+
+            floatingDot.BackgroundColor3 = C.danger
+            floatingText.Text = "OFF"
+            floatingText.TextColor3 = C.danger
+            floatingStroke.Color = C.danger
+        end
+    end
+
+    toggle.Activated:Connect(function()
+        setGhost(not enabled)
+        updateUI()
+    end)
+
+    minimize.Activated:Connect(function()
+        frame.Visible = false
+        halo.Visible = false
+        floating.Visible = true
+    end)
+
+    -- กดตัวปุ่มลอย = เปิด/ปิด Ghost (ลากจะไม่นับเป็นการกด)
+    floating.Activated:Connect(function()
+        if floatingDragCheck() > 6 then return end
+        setGhost(not enabled)
+        updateUI()
+    end)
+
+    -- กดลูกศรขวา = กางหน้าต่างกลับมา
+    expandBtn.Activated:Connect(function()
+        frame.Visible = true
+        halo.Visible = true
+        floating.Visible = false
+    end)
+
+    local function cleanup()
+        setGhost(false)
+
+        for _, connection in ipairs(connections) do
+            pcall(function()
+                connection:Disconnect()
+            end)
+        end
+
+        if gui then
+            gui:Destroy()
+        end
+    end
+
+    close.Activated:Connect(cleanup)
+
+    floating.Visible = false
+
+    return {
+        updateUI = updateUI,
+        cleanup = cleanup,
+    }
+end
+
+-- ===== Start =====
+local ok, result = pcall(buildUI)
+
+if ok then
+    _G.RaycityGhostCleanup = result.cleanup
+    setGhost(true)
+    result.updateUI()
+    print("[Raycity Ghost] Loaded Successfully!")
+else
+    warn("[Raycity Ghost] UI Error: " .. tostring(result))
+end
+
+return ok
